@@ -77,8 +77,7 @@ def play_practice_hand(
     hero_index: int = 1,
     opponent_style: str = "balanced",
     equity_simulations: int = 2_000,
-    rollout_simulations: int = 500,
-    risk_aversion: float = 0.0,
+    rollout_simulations: int = 2_000,
     audit_path: str | Path | None = None,
     _pair_index: int | None = None,
     _leg_index: int = 0,
@@ -149,7 +148,6 @@ def play_practice_hand(
         equity_simulations=equity_simulations,
         rollout_simulations=rollout_simulations,
         policy_hand_seed=hero_hand_seed,
-        risk_aversion=risk_aversion,
         audit_path=audit_path,
     )
     opponent = HeuristicBaseline(
@@ -203,7 +201,6 @@ def evaluate_practice_match(
     opponent_style: str = "balanced",
     equity_simulations: int = 500,
     rollout_simulations: int = 200,
-    risk_aversion: float = 0.0,
     audit_path: str | Path | None = None,
 ) -> MatchResult:
     """Evaluate swapped seats with the same deck in each two-hand pair."""
@@ -229,7 +226,6 @@ def evaluate_practice_match(
                     opponent_style=opponent_style,
                     equity_simulations=equity_simulations,
                     rollout_simulations=rollout_simulations,
-                    risk_aversion=risk_aversion,
                     audit_path=audit_path,
                     _pair_index=pair_index,
                     _leg_index=leg_index,

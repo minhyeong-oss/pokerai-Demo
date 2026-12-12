@@ -37,6 +37,18 @@ def test_agent_decision_is_replayable_from_seed() -> None:
     assert result1.audit_record["metadata"] == result2.audit_record["metadata"]
 
 
+def test_equity_sample_budget_cannot_change_action_evs():
+    observation = _observation()
+    small, large = (
+        ResearchPokerAgent(equity_simulations=n, rollout_simulations=20, policy_hand_seed=7)
+        .decide(observation)
+        for n in (2, 100)
+    )
+    assert small.decision.evaluations == large.decision.evaluations
+    assert small.action == large.action
+    assert small.audit_record["metadata"]["dependency_versions"]["scipy"] == "1.17.1"
+
+
 def test_observed_action_changes_range_revision() -> None:
     agent = ResearchPokerAgent(equity_simulations=10, rollout_simulations=10)
     candidates = (CandidateAction("check"), CandidateAction("raise", 300))

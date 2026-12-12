@@ -7,12 +7,12 @@ import random
 import secrets
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, ClassVar
 
-from pokerkit import Card, StandardHighHand
+from pokerkit import StandardHighHand
 
 from .cards import CardsLike, STANDARD_DECK, card_code, parse_cards, validate_unique_cards
-from .ranges import HandRange, HoleCards, WeightedRange
+from .ranges import HandRange, WeightedRange
 
 _LEGAL_BOARD_COUNTS = frozenset((0, 3, 4, 5))
 _Z_95 = 1.959963984540054
@@ -22,6 +22,8 @@ _Z_95 = 1.959963984540054
 class EquityResult:
     """Reproducible aggregate result from one Monte Carlo calculation."""
 
+    ci_method: ClassVar[str] = "normal_mc"
+    confidence_level: ClassVar[float] = 0.95
     hero_cards: tuple[str, str]
     board_cards: tuple[str, ...]
     opponents: int
@@ -37,6 +39,23 @@ class EquityResult:
     ci95_high: float
     seed: int
 
+    def outcome_intervals(self) -> dict[str, dict]:
+        """Two-sided Wilson intervals for the three marginal outcome rates."""
+        intervals = {}
+        n = self.simulations
+        for name, count in (("win", self.wins), ("tie", self.ties), ("loss", self.losses)):
+            p = count / n
+            z2 = _Z_95 ** 2
+            denominator = 1 + z2 / n
+            center = (p + z2 / (2 * n)) / denominator
+            margin = _Z_95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denominator
+            intervals[name] = {
+                "low": 0.0 if count == 0 else center - margin,
+                "high": 1.0 if count == n else center + margin,
+                "ci_method": "wilson", "confidence_level": 0.95,
+            }
+        return intervals
+
     @property
     def confidence_interval_95(self) -> tuple[float, float]:
         """Return the 95% normal confidence interval for split-pot equity."""
@@ -50,6 +69,9 @@ class EquityResult:
         data["hero_cards"] = list(self.hero_cards)
         data["board_cards"] = list(self.board_cards)
         data["confidence_interval_95"] = [self.ci95_low, self.ci95_high]
+        data["ci_method"] = self.ci_method
+        data["confidence_level"] = self.confidence_level
+        data["outcome_intervals"] = self.outcome_intervals()
         return data
 
 
@@ -121,7 +143,7 @@ def monte_carlo_equity(
     if required_unknowns > len(remaining):
         raise ValueError("not enough unknown cards remain for the requested deal")
 
-    range_sampler = _prepare_range_sampler(opponent_range, known) if opponent_range else None
+    range_sampler = opponent_range.prepare_sampler(tuple(known)) if opponent_range else None
 
     wins = 0
     ties = 0
@@ -188,16 +210,6 @@ def monte_carlo_equity(
         ci95_high=ci95_high,
         seed=actual_seed,
     )
-
-
-def _prepare_range_sampler(
-    opponent_range: HandRange,
-    known_cards: frozenset[Card],
-):
-    def sample(rng: random.Random) -> HoleCards:
-        return opponent_range.sample(rng, tuple(known_cards))
-
-    return sample
 
 
 def _equity_confidence_interval(

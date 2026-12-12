@@ -36,16 +36,10 @@ def _two_player_values(hero_index: int, hero: int, villain: int) -> tuple[int, i
 
 def _add_simulation_options(parser: argparse.ArgumentParser, *, equity_default: int) -> None:
     parser.add_argument("--simulations", type=int, default=equity_default, help="equity samples")
-    parser.add_argument("--rollouts", type=int, default=500, help="action rollout samples")
+    parser.add_argument("--rollouts", type=int, default=2_000, help="samples per action")
     parser.add_argument(
         "--hero-policy-master-seed", type=int, default=1,
         help="hero policy master seed",
-    )
-    parser.add_argument(
-        "--risk-aversion",
-        type=float,
-        default=0.0,
-        help="0=max mean EV, 1=max lower confidence bound",
     )
 
 
@@ -112,7 +106,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--simulations", type=int, default=500)
     evaluate.add_argument("--rollouts", type=int, default=200)
-    evaluate.add_argument("--risk-aversion", type=float, default=0.0)
     evaluate.add_argument("--audit", type=Path)
     evaluate.add_argument("--include-hands", action="store_true")
 
@@ -137,16 +130,20 @@ def _run_advise(args: argparse.Namespace) -> int:
     if (args.min_raise_to is None) != (args.max_raise_to is None):
         raise ValueError("--min-raise-to and --max-raise-to must be supplied together")
     hero_index = args.hero_index
-    hero_hand = (
-        args.hero_contribution
-        if args.hero_hand_contribution is None
-        else args.hero_hand_contribution
-    )
-    villain_hand = (
-        args.villain_contribution
-        if args.villain_hand_contribution is None
-        else args.villain_hand_contribution
-    )
+    # In a heads-up hand both seats matched the same amount on earlier streets.
+    previous_pot = args.pot - args.hero_contribution - args.villain_contribution
+    hero_hand, villain_hand = args.hero_hand_contribution, args.villain_hand_contribution
+    if hero_hand is None and villain_hand is None:
+        if previous_pot < 0 or previous_pot % 2:
+            raise ValueError("pot is inconsistent with the two street contributions")
+        hero_hand = args.hero_contribution + previous_pot // 2
+    if hero_hand is None:
+        hero_hand = args.pot - villain_hand
+    if villain_hand is None:
+        villain_hand = args.pot - hero_hand
+    if (hero_hand + villain_hand != args.pot or hero_hand < args.hero_contribution
+            or villain_hand < args.villain_contribution):
+        raise ValueError("invalid hand contributions for the pot and street contributions")
     observation = Observation(
         hand_id="cli:h0",
         decision_id="cli:h0:d0",
@@ -182,7 +179,6 @@ def _run_advise(args: argparse.Namespace) -> int:
         policy_hand_seed=derive_seed(
             args.hero_policy_master_seed, "single", 0, hero_index, "hero"
         ),
-        risk_aversion=args.risk_aversion,
         audit_path=args.audit,
     ) as agent:
         result = agent.decide(observation)
@@ -199,7 +195,6 @@ def _run_play(args: argparse.Namespace) -> int:
         opponent_style=args.opponent,
         equity_simulations=args.simulations,
         rollout_simulations=args.rollouts,
-        risk_aversion=args.risk_aversion,
         audit_path=args.audit,
     ).as_dict()
     if args.compact:
@@ -218,7 +213,6 @@ def _run_evaluate(args: argparse.Namespace) -> int:
         opponent_style=args.opponent,
         equity_simulations=args.simulations,
         rollout_simulations=args.rollouts,
-        risk_aversion=args.risk_aversion,
         audit_path=args.audit,
     )
     _print_json(result.as_dict(include_hands=args.include_hands))

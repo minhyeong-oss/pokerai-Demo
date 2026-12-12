@@ -42,3 +42,16 @@ def test_play_compact_command(capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert sum(payload["payoffs_bb"]) == 0
     assert "pokerkit_hand_history" not in payload
+
+
+def test_advise_includes_chips_from_previous_streets(capsys):
+    assert main([
+        "advise", "--board", "As", "Ks", "Qs", "Js", "Ts", "--hero", "2c", "3d",
+        "--pot", "3000", "--call-cost", "1000", "--hero-stack", "9000",
+        "--villain-stack", "8000", "--villain-contribution", "1000",
+        "--simulations", "4", "--rollouts", "4",
+    ]) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record["observation"]["hand_contributions"] == [1000, 2000]
+    call = next(e for e in record["decision"]["evaluations"] if e["action"]["kind"] == "call")
+    assert call["expected_value"] == 1000

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import random
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal, ROUND_HALF_EVEN
-from itertools import combinations
+from itertools import accumulate, combinations
 from types import MappingProxyType
 from typing import Any, TypeAlias
 
@@ -119,22 +120,21 @@ class HandRange:
 
         if not isinstance(rng, random.Random):
             raise TypeError("rng must be an instance of random.Random")
+        return self.prepare_sampler(dead_cards)(rng)
+
+    def prepare_sampler(self, dead_cards: CardsLike | None = ()) -> Callable[[random.Random], HoleCards]:
+        """Prepare one integer CDF for repeated draws with the same blockers."""
         dead = _parse_dead_cards(dead_cards)
-        eligible = tuple(
-            (combo, mass)
-            for combo, mass in self.masses.items()
-            if combo[0] not in dead and combo[1] not in dead and mass > 0
-        )
-        total = sum(mass for _, mass in eligible)
-        if total <= 0:
+        combos = tuple(combo for combo, mass in self.masses.items()
+                       if mass > 0 and combo[0] not in dead and combo[1] not in dead)
+        if not combos:
             raise ValueError("the range has no positive-mass combo after removing dead cards")
-        threshold = rng.randrange(total)
-        cumulative = 0
-        for combo, mass in eligible:
-            cumulative += mass
-            if threshold < cumulative:
-                return combo
-        raise RuntimeError("integer range sampling failed")  # pragma: no cover
+        cumulative = tuple(accumulate(self.masses[combo] for combo in combos))
+
+        def draw(rng: random.Random) -> HoleCards:
+            return combos[bisect_right(cumulative, rng.randrange(cumulative[-1]))]
+
+        return draw
 
     def __len__(self) -> int:
         return len(self.masses)

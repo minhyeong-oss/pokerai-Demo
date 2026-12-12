@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from statistics import fmean, stdev
 from typing import Iterable
+
+from .versions import dependency_versions
 
 
 @dataclass(frozen=True)
@@ -21,8 +23,9 @@ class EvaluationReport:
     ci95_bb_per_100_low: float | None
     ci95_bb_per_100_high: float | None
     confidence_method: str
+    dependency_versions: dict[str, str] = field(default_factory=dependency_versions)
 
-    def as_dict(self) -> dict[str, int | float | str | None]:
+    def as_dict(self) -> dict:
         return asdict(self)
 
 

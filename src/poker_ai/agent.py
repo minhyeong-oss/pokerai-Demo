@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
-import math
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
@@ -20,7 +19,7 @@ from .ranges import HandRange, UniformRange, bayes_update
 from .range_snapshots import RangeSnapshotStore, snapshot_content_id
 from .rollout import BaselineRolloutEstimator
 from .seeding import action_candidate_id, derive_analysis_seed, validate_master_seed
-from .versions import POLICY_MODEL_VERSION
+from .versions import POLICY_MODEL_VERSION, dependency_versions
 
 
 @dataclass(frozen=True)
@@ -42,7 +41,6 @@ class ResearchPokerAgent:
     equity_simulations: int = 10_000
     rollout_simulations: int = 2_000
     policy_hand_seed: int = 0
-    risk_aversion: float = 0.0
     audit_path: str | Path | None = None
     snapshot_root: str | Path | None = None
     policy_id: str = "hero"
@@ -68,13 +66,6 @@ class ResearchPokerAgent:
         if self.equity_simulations <= 0 or self.rollout_simulations <= 1:
             raise ValueError("simulation counts must be positive (rollouts greater than one)")
         validate_master_seed(self.policy_hand_seed, "policy_hand_seed")
-        if (
-            isinstance(self.risk_aversion, bool)
-            or not isinstance(self.risk_aversion, (int, float))
-            or not math.isfinite(float(self.risk_aversion))
-            or not 0.0 <= float(self.risk_aversion) <= 1.0
-        ):
-            raise ValueError("risk_aversion must be between zero and one")
         self._opponent_model = OpponentActionModel(self.opponent_style)
         self.opponent_style = self._opponent_model.name
         self.opponent_range = UniformRange()
@@ -208,6 +199,7 @@ class ResearchPokerAgent:
     def decide(self, observation: Observation) -> AgentDecision:
         if observation.actor_index != observation.hero_index:
             raise ValueError("the agent may decide only when hero_index is the current actor")
+        started = perf_counter()
         self._process_public_history(observation)
         active_opponents = [
             index
@@ -223,7 +215,6 @@ class ResearchPokerAgent:
             if stored_id != self._range_snapshot_id:  # pragma: no cover - integrity guard
                 raise RuntimeError("stored range snapshot ID changed unexpectedly")
 
-        started = perf_counter()
         try:
             decision_index = int(observation.decision_id.rsplit(":d", 1)[1])
         except (IndexError, ValueError) as exc:  # Observation normally guarantees this.
@@ -254,15 +245,17 @@ class ResearchPokerAgent:
             observation,
             equity,
             rollout_estimates=rollout,
-            risk_aversion=self.risk_aversion,
+            range_version=self.range_version,
+            range_snapshot_id=self._range_snapshot_id,
+            model_version=self.model_version,
+            started_at=started,
         )
-        elapsed_ms = (perf_counter() - started) * 1000.0
         audit_record = make_audit_record(
             observation,
             decision,
             model_version=self.model_version,
             range_version=self.range_version,
-            calculation_ms=elapsed_ms,
+            calculation_ms=decision.calculation_ms,
             metadata={
                 "equity": equity.as_dict(),
                 "equity_seed": equity_seed,
@@ -272,7 +265,7 @@ class ResearchPokerAgent:
                 "decision_index": decision_index,
                 "equity_simulations": self.equity_simulations,
                 "rollout_simulations": self.rollout_simulations,
-                "risk_aversion": self.risk_aversion,
+                "dependency_versions": dependency_versions(),
                 "range_snapshot_id": self._range_snapshot_id,
                 "processed_event_ids": sorted(self._processed_event_ids),
             },
