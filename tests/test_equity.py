@@ -155,6 +155,7 @@ def test_river_weights_and_intervals_exclude_blocked_or_zero_mass():
     for key, p in (("win", 0.3), ("tie", 0.2), ("loss", 0.5)):
         assert result.outcome_intervals()[key] == {
             "ci_method": "exact", "confidence_level": None, "low": p, "high": p,
+            "multiple_comparison_adjustment": "not_applicable",
         }
     with pytest.raises(ValueError, match="positive-mass"):
         monte_carlo_equity("As Ad", "2c 3d 4h 5s 9c", opponent_range={"As Kh": 1})

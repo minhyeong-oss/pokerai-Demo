@@ -14,6 +14,7 @@ from pokerkit import Card, StandardHighHand
 
 from .cards import CardsLike, STANDARD_DECK, card_code, parse_cards, validate_unique_cards
 from .ranges import HandRange, WeightedRange
+from .versions import DECISION_CI_ADJUSTMENT
 
 _LEGAL_BOARD_COUNTS = frozenset((0, 3, 4, 5))
 _Z_95 = 1.959963984540054
@@ -71,6 +72,8 @@ class EquityResult:
                 "high": 1.0 if p == 1 else center + margin,
                 "ci_method": "wilson", "confidence_level": 0.95,
             }
+        for interval in intervals.values():
+            interval["multiple_comparison_adjustment"] = DECISION_CI_ADJUSTMENT
         return intervals
 
     @property
@@ -89,6 +92,7 @@ class EquityResult:
         data["ci_method"] = self.ci_method
         data["exact"] = self.exact
         data["confidence_level"] = self.confidence_level
+        data["multiple_comparison_adjustment"] = DECISION_CI_ADJUSTMENT
         data["outcome_intervals"] = self.outcome_intervals()
         return data
 

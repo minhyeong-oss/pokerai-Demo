@@ -1,3 +1,4 @@
+from poker_ai.logging import read_audit_records
 from poker_ai.simulation import evaluate_practice_match, play_practice_hand
 
 
@@ -24,7 +25,16 @@ def test_end_to_end_hand_is_reproducible_and_zero_sum() -> None:
     assert first.opponent_model_parameters["name"] == "calling"
 
 
-def test_small_match_reports_bb_per_100() -> None:
+def test_small_match_reports_bb_per_100(tmp_path, monkeypatch) -> None:
+    audit_path = tmp_path / "match.jsonl"
+    audit_path.write_text('{"event":"prior"}\n', encoding="utf-8")
+    validations = []
+
+    def count_validations(path):
+        validations.append(path)
+        return read_audit_records(path)
+
+    monkeypatch.setattr("poker_ai.logging.read_audit_records", count_validations)
     result = evaluate_practice_match(
         hands=2,
         environment_master_seed=3,
@@ -34,7 +44,12 @@ def test_small_match_reports_bb_per_100() -> None:
         opponent_style="random",
         equity_simulations=20,
         rollout_simulations=10,
+        audit_path=audit_path,
     )
+    assert validations == [audit_path]
+    prior, *decisions = read_audit_records(audit_path)
+    assert prior == {"event": "prior"}
+    assert decisions == [d for hand in result.hands for d in hand.decision_records]
     assert result.report.hands == 2
     assert len(result.hands) == 2
     assert result.hands[0].deck_seed == result.hands[1].deck_seed

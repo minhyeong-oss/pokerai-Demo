@@ -14,7 +14,7 @@ from .rollout import (
     ROLLOUT_ASSUMPTION, BaselineRolloutEstimator, RolloutEstimate, additional_payment,
 )
 from .seeding import action_candidate_id
-from .versions import POLICY_MODEL_VERSION, PROGRAM_VERSION
+from .versions import DECISION_CI_ADJUSTMENT, POLICY_MODEL_VERSION, PROGRAM_VERSION
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class ActionEvaluation(RolloutEstimate):
     selection_score: float = field(init=False)
     sample_count: int = field(init=False)
     source: str = field(init=False)
+    multiple_comparison_adjustment: str = field(default=DECISION_CI_ADJUSTMENT, init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "selection_score", self.expected_value)
@@ -58,6 +59,7 @@ class Decision:
     program_version: str = PROGRAM_VERSION
     rollout_assumption: str = ROLLOUT_ASSUMPTION
     selection_rule: str = "max_expected_value"
+    multiple_comparison_adjustment: str = DECISION_CI_ADJUSTMENT
 
     @property
     def chosen_evaluation(self) -> ActionEvaluation:

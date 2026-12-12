@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from .baselines import HeuristicBaseline
 from .cards import card_code
 from .environment import PokerKitHeadsUpHand, UNITS_PER_BB
 from .evaluate import EvaluationReport, summarize_paired_payoffs
+from .logging import JsonlAuditWriter
 from .observation import PublicEvent
 from .opponents import OpponentActionModel
 from .seeding import derive_seed, validate_master_seed
@@ -78,7 +80,7 @@ def play_practice_hand(
     opponent_style: str = "balanced",
     equity_simulations: int = 2_000,
     rollout_simulations: int = 2_000,
-    audit_path: str | Path | None = None,
+    audit_path: str | Path | JsonlAuditWriter | None = None,
     _pair_index: int | None = None,
     _leg_index: int = 0,
 ) -> PracticeHandResult:
@@ -212,25 +214,27 @@ def evaluate_practice_match(
     run_id = str(uuid4()) if run_id is None else run_id
 
     hand_results = []
-    for pair_index in range(hands // 2):
-        for leg_index, hero_index in enumerate((0, 1)):
-            hand_sequence = pair_index * 2 + leg_index
-            hand_results.append(
-                play_practice_hand(
-                    environment_master_seed=environment_master_seed,
-                    hero_policy_master_seed=hero_policy_master_seed,
-                    villain_policy_master_seed=villain_policy_master_seed,
-                    hand_sequence=hand_sequence,
-                    run_id=run_id,
-                    hero_index=hero_index,
-                    opponent_style=opponent_style,
-                    equity_simulations=equity_simulations,
-                    rollout_simulations=rollout_simulations,
-                    audit_path=audit_path,
-                    _pair_index=pair_index,
-                    _leg_index=leg_index,
+    # Validate existing records once per match and keep each new decision flushed.
+    with (JsonlAuditWriter(audit_path) if audit_path is not None else nullcontext()) as writer:
+        for pair_index in range(hands // 2):
+            for leg_index, hero_index in enumerate((0, 1)):
+                hand_sequence = pair_index * 2 + leg_index
+                hand_results.append(
+                    play_practice_hand(
+                        environment_master_seed=environment_master_seed,
+                        hero_policy_master_seed=hero_policy_master_seed,
+                        villain_policy_master_seed=villain_policy_master_seed,
+                        hand_sequence=hand_sequence,
+                        run_id=run_id,
+                        hero_index=hero_index,
+                        opponent_style=opponent_style,
+                        equity_simulations=equity_simulations,
+                        rollout_simulations=rollout_simulations,
+                        audit_path=writer,
+                        _pair_index=pair_index,
+                        _leg_index=leg_index,
+                    )
                 )
-            )
     report = summarize_paired_payoffs(hand.hero_payoff_bb for hand in hand_results)
     return MatchResult(
         opponent_style=opponent_style,

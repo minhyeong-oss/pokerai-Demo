@@ -93,8 +93,32 @@ Hoeffding 95% 구간과 재현용 시드가 나옵니다. 헤즈업 리버에서
   --audit decisions.jsonl
 ```
 
-출력은 선택한 행동만이 아니라 모든 후보의 평균 EV, 신뢰구간, 선택 점수,
-에쿼티, 모델/레인지 버전, 계산 시간과 시드를 포함합니다.
+출력에는 선택 행동, 후보별 평균 EV와 신뢰구간, 에쿼티, 계산 시간과 시드가
+들어갑니다. 각 구간에는 계산 방법, 신뢰수준, 다중 비교 보정 여부가 붙습니다.
+
+`--audit decisions.jsonl`로 저장하면 같은 위치에 `decisions.jsonl.snapshots/`
+폴더가 생깁니다. 로그 파일과 스냅샷 폴더를 함께 보관하면 같은 코드와 실행 환경에서
+특정 판단을 다시 계산할 수 있습니다.
+
+```python
+from poker_ai.audit_replay import replay_decision
+from poker_ai.logging import read_audit_records
+
+for record in read_audit_records("decisions.jsonl"):
+    decision = replay_decision(record, "decisions.jsonl.snapshots")
+    print(record["observation"]["decision_id"], decision.action)
+```
+
+`replay_decision`은 스냅샷의 내용 해시를 확인한 후 에쿼티, 각 후보의 EV와
+선택 행동을 기록과 대조합니다. `rng.rollouts`에는 후보별 난수 용도와 표본
+번호 범위가 있습니다. `rollout_seed_at(record["rng"], "call", "rollout_response", 0)`
+으로 첫 콜 표본의 시드를 복원할 수 있습니다. 미완성 보드에서 쇼다운까지 간
+표본만 런아웃 시드를 소비합니다. 정책은 최대 평균 EV로 행동을 결정하므로
+`actual_action_seed`는 할당된 값이고 `actual_action_rng_used`는 `false`입니다.
+
+중간에 쓰기가 끊긴 로그는 마지막 줄 번호를 보고하고 추가 기록을 중단합니다.
+이전 스키마 2 로그도 읽을 수 있으며, 난수 정보나 스냅샷 정책 ID가 빠진
+레코드를 재현하려 하면 누락 오류를 표시합니다.
 
 ### 3. 한 핸드 자동 플레이
 

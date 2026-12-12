@@ -7,6 +7,7 @@ PROGRAM_VERSION = "0.2.0"
 AUDIT_SCHEMA_VERSION = 2
 RANGE_SNAPSHOT_SCHEMA_VERSION = 1
 POLICY_MODEL_VERSION = "baseline-ev-v2"
+DECISION_CI_ADJUSTMENT = "not_applicable"
 
 
 @lru_cache(maxsize=1)

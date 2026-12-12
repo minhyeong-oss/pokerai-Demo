@@ -33,15 +33,49 @@ class AgentDecision:
         return self.decision.action
 
 
+def evaluate_snapshot(
+    observation: Observation, opponent_range: HandRange, *, opponent_style: str,
+    policy_hand_seed: int, equity_simulations: int, rollout_simulations: int,
+    range_version: str, range_snapshot_id: str, model_version: str,
+    started_at: float | None = None,
+) -> tuple[EquityResult, Decision]:
+    """Evaluate the already-updated range used by both live play and audit replay."""
+    if observation.hero_index != observation.actor_index:
+        raise ValueError("the agent may decide only when hero_index is the current actor")
+    if observation.statuses[1 - observation.hero_index] == "folded":
+        raise ValueError("ResearchPokerAgent requires a live heads-up opponent")
+    decision_index = int(observation.decision_id.rsplit(":d", 1)[1])
+    equity_seed = None
+    if not uses_exact_river(len(observation.board), 1):
+        equity_seed = derive_analysis_seed(
+            policy_hand_seed, purpose="equity", decision_index=decision_index,
+            candidate_id="none", sample_index=0,
+        )
+    equity = estimate_equity(
+        observation.hole_cards, observation.board, opponents=1,
+        simulations=equity_simulations, seed=equity_seed, opponent_range=opponent_range,
+    )
+    rollout = BaselineRolloutEstimator(
+        opponent_style=opponent_style, simulations=rollout_simulations,
+        policy_hand_seed=policy_hand_seed, decision_index=decision_index,
+        opponent_range=opponent_range,
+    )
+    decision = choose_action(
+        observation, equity, rollout_estimates=rollout, range_version=range_version,
+        range_snapshot_id=range_snapshot_id, model_version=model_version, started_at=started_at,
+    )
+    return equity, decision
+
+
 @dataclass
 class ResearchPokerAgent:
-    """Baseline heads-up AI that only consumes public ``Observation`` values."""
+    """Heads-up policy. A supplied audit writer remains owned by the caller."""
 
     opponent_style: str = "balanced"
     equity_simulations: int = 10_000
     rollout_simulations: int = 2_000
     policy_hand_seed: int = 0
-    audit_path: str | Path | None = None
+    audit_path: str | Path | JsonlAuditWriter | None = None
     snapshot_root: str | Path | None = None
     policy_id: str = "hero"
     model_version: str = POLICY_MODEL_VERSION
@@ -71,9 +105,12 @@ class ResearchPokerAgent:
         self.opponent_range = UniformRange()
         self._range_snapshot_id = snapshot_content_id(self.opponent_range)
         if self.audit_path is not None:
-            self._writer = JsonlAuditWriter(self.audit_path)
+            if isinstance(self.audit_path, JsonlAuditWriter):
+                self._writer = self.audit_path
+            else:
+                self._writer = JsonlAuditWriter(self.audit_path)
             if self.snapshot_root is None:
-                self.snapshot_root = Path(str(self.audit_path) + ".snapshots")
+                self.snapshot_root = Path(str(self._writer.path) + ".snapshots")
         if self.snapshot_root is not None:
             self._snapshot_store = RangeSnapshotStore(self.snapshot_root, self.policy_id)
 
@@ -201,49 +238,18 @@ class ResearchPokerAgent:
             raise ValueError("the agent may decide only when hero_index is the current actor")
         started = perf_counter()
         self._process_public_history(observation)
-        active_opponents = [
-            index
-            for index, status in enumerate(observation.statuses)
-            if index != observation.hero_index and status != "folded"
-        ]
-        if len(observation.stacks) != 2 or len(active_opponents) != 1:
-            raise ValueError("ResearchPokerAgent currently supports heads-up observations only")
-
         self._range_snapshot_id = snapshot_content_id(self.opponent_range)
         if self._snapshot_store is not None:
             stored_id = self._snapshot_store.write(self.opponent_range)
             if stored_id != self._range_snapshot_id:  # pragma: no cover - integrity guard
                 raise RuntimeError("stored range snapshot ID changed unexpectedly")
 
-        try:
-            decision_index = int(observation.decision_id.rsplit(":d", 1)[1])
-        except (IndexError, ValueError) as exc:  # Observation normally guarantees this.
-            raise ValueError("observation has an invalid decision_id") from exc
-        equity_seed = None
-        if not uses_exact_river(len(observation.board), len(active_opponents)):
-            equity_seed = derive_analysis_seed(
-                self.policy_hand_seed, purpose="equity", decision_index=decision_index,
-                candidate_id="none", sample_index=0,
-            )
-        equity = estimate_equity(
-            observation.hole_cards,
-            observation.board,
-            opponents=1,
-            simulations=self.equity_simulations,
-            seed=equity_seed,
-            opponent_range=self.opponent_range,
-        )
-        rollout = BaselineRolloutEstimator(
+        equity, decision = evaluate_snapshot(
+            observation, self.opponent_range,
             opponent_style=self.opponent_style,
-            simulations=self.rollout_simulations,
             policy_hand_seed=self.policy_hand_seed,
-            decision_index=decision_index,
-            opponent_range=self.opponent_range,
-        )
-        decision = choose_action(
-            observation,
-            equity,
-            rollout_estimates=rollout,
+            equity_simulations=self.equity_simulations,
+            rollout_simulations=self.rollout_simulations,
             range_version=self.range_version,
             range_snapshot_id=self._range_snapshot_id,
             model_version=self.model_version,
@@ -261,12 +267,13 @@ class ResearchPokerAgent:
                 "policy_hand_seed": self.policy_hand_seed,
                 "opponent_style": self.opponent_style,
                 "opponent_model_parameters": self._opponent_model.parameters.as_dict(),
-                "decision_index": decision_index,
+                "policy_id": self.policy_id,
+                "decision_index": decision.decision_index,
                 "equity_simulations": self.equity_simulations,
                 "rollout_simulations": self.rollout_simulations,
                 "dependency_versions": dependency_versions(),
                 "range_snapshot_id": self._range_snapshot_id,
-                "processed_event_ids": sorted(self._processed_event_ids),
+                "processed_event_ids": list(self._processed_event_ids),
             },
         )
         if self._writer is not None:
@@ -274,7 +281,7 @@ class ResearchPokerAgent:
         return AgentDecision(decision=decision, equity=equity, audit_record=audit_record)
 
     def close(self) -> None:
-        if self._writer is not None:
+        if self._writer is not None and self._writer is not self.audit_path:
             self._writer.close()
 
     def __enter__(self) -> "ResearchPokerAgent":

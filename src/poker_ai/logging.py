@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime, timezone
 from enum import Enum
 import json
 import math
 from pathlib import Path
+import platform
 import threading
 from typing import Any, IO, Optional, Union
 
+from pokerkit import Card, State
+
 from .observation import Observation
 from .policy import Decision
+from .seeding import action_candidate_id, derive_analysis_seed
 from .versions import AUDIT_SCHEMA_VERSION, PROGRAM_VERSION
 
 
@@ -26,9 +30,11 @@ def validate_audit_schema(record: Mapping[str, Any]) -> None:
     if not isinstance(record, Mapping):
         raise TypeError("audit record must be a mapping")
     if "schema_version" not in record:
+        if "decision" in record or "observation" in record:
+            raise ValueError("decision record is missing schema_version")
         return
     version = record["schema_version"]
-    if version != AUDIT_SCHEMA_VERSION:
+    if type(version) is not int or version != AUDIT_SCHEMA_VERSION:
         raise ValueError(
             f"unsupported audit schema {version!r}; expected {AUDIT_SCHEMA_VERSION}"
         )
@@ -37,6 +43,8 @@ def validate_audit_schema(record: Mapping[str, Any]) -> None:
 def to_jsonable(value: Any) -> Any:
     """Recursively convert project values into standard JSON data types."""
 
+    if isinstance(value, (Card, State)):
+        raise TypeError("PokerKit cards and engine states cannot be serialized in audit records")
     if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):
@@ -89,6 +97,49 @@ def _timestamp_text(timestamp: Optional[Union[str, datetime]]) -> str:
     return timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def decision_rng_record(decision: Decision, board_size: int) -> dict:
+    """Lossless seed coordinates. A sample index is local to a candidate and purpose."""
+    purposes = ["rollout_response"]
+    if board_size < 5:
+        purposes.append("rollout_runout")
+    return {
+        "generator": "random.Random/MT19937",
+        "python_version": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "derivation": "pokerai-hmac-sha256-u64-v1",
+        "policy_hand_seed": decision.policy_hand_seed,
+        "decision_index": decision.decision_index,
+        "equity_seed": decision.equity_seed,
+        "actual_action_seed": derive_analysis_seed(
+            decision.policy_hand_seed, purpose="actual_action",
+            decision_index=decision.decision_index, candidate_id="none", sample_index=0,
+        ),
+        "actual_action_rng_used": False,
+        "rollouts": {
+            action_candidate_id(item.action): {
+                "sample_index_stop": item.samples,
+                "purposes": [] if item.exact else purposes.copy(),
+            }
+            for item in decision.evaluations
+        },
+    }
+
+
+def rollout_seed_at(rng: Mapping, candidate_id: str, purpose: str, sample_index: int) -> int:
+    """Recover a rollout seed from its JSON coordinates without running a decision."""
+    if rng["derivation"] != "pokerai-hmac-sha256-u64-v1":
+        raise ValueError("unsupported audit seed derivation")
+    schedule = rng["rollouts"][candidate_id]
+    if purpose not in schedule["purposes"]:
+        raise ValueError("purpose is unavailable for this candidate")
+    if type(sample_index) is not int or not 0 <= sample_index < schedule["sample_index_stop"]:
+        raise ValueError("sample index is outside the logged rollout budget")
+    return derive_analysis_seed(
+        rng["policy_hand_seed"], purpose=purpose, decision_index=rng["decision_index"],
+        candidate_id=candidate_id, sample_index=sample_index,
+    )
+
+
 def make_audit_record(
     observation: Observation,
     decision: Decision,
@@ -125,12 +176,29 @@ def make_audit_record(
         "calculation_ms": calculation_ms,
         "observation": observation,
         "decision": decision,
+        "rng": decision_rng_record(decision, len(observation.board)),
         "metadata": metadata,
     }
     converted = to_jsonable(record)
     # Fail here, close to construction, rather than later in a long simulation.
     json.dumps(converted, ensure_ascii=False, allow_nan=False)
     return converted
+
+
+def read_audit_records(path: PathLike) -> Iterator[dict]:
+    """Yield complete records in order and report the first unreadable line."""
+    with Path(path).open("rb") as handle:
+        for number, raw in enumerate(handle, start=1):
+            if not raw.endswith(b"\n"):
+                raise ValueError(f"incomplete final audit line {number} in {path}")
+            try:
+                record = json.loads(raw.decode("utf-8"))
+                validate_audit_schema(record)
+                # json.loads also accepts NaN, Infinity and overflowing exponents.
+                json.dumps(record, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid audit line {number} in {path}: {exc}") from exc
+            yield record
 
 
 class JsonlAuditWriter:
@@ -153,6 +221,9 @@ class JsonlAuditWriter:
     def _open(self) -> IO[str]:
         if self._file is None or self._file.closed:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            if self.path.exists():
+                for _ in read_audit_records(self.path):
+                    pass
             self._file = self.path.open("a", encoding="utf-8", newline="\n")
         return self._file
 
@@ -160,8 +231,7 @@ class JsonlAuditWriter:
         """Serialize and append one record."""
 
         payload = to_jsonable(record)
-        if isinstance(payload, Mapping):
-            validate_audit_schema(payload)
+        validate_audit_schema(payload)
         line = json.dumps(
             payload,
             ensure_ascii=False,
@@ -219,6 +289,8 @@ __all__ = [
     "JsonlWriter",
     "append_jsonl",
     "make_audit_record",
+    "read_audit_records",
+    "rollout_seed_at",
     "to_jsonable",
     "validate_audit_schema",
 ]
