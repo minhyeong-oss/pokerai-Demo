@@ -1,0 +1,21 @@
+{
+  "hero": "As Ah",
+  "villain": "Kc Kd",
+  "board": [],
+  "wins": 1388072,
+  "ties": 6538,
+  "losses": 317694,
+  "enumeration_count": 1712304,
+  "equity": 0.8125548967940273,
+  "generation": {
+    "method": "Enumerate all unordered 5-card subsets of the 48 remaining cards. Compare PokerKit StandardHighHand.from_game for both seats on the same board; split ties equally.",
+    "reproduce": "poker-ai verify-equity --hero As Ah --villain Kc Kd",
+    "module": "src/poker_ai/equity_validation.py",
+    "module_sha256": "dde7c4d30a3dd266342012a4deab939191359506338a192f8415c3f192ef4d9f",
+    "pokerkit": "0.7.7",
+    "python": "3.11.15",
+    "hardware": "Apple M4 (Mac16,1, arm64)",
+    "os": "macOS 15.7.3",
+    "elapsed_seconds": 336.724
+  }
+}

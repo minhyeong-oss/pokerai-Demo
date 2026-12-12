@@ -10,7 +10,7 @@ from typing import Any, Sequence
 
 from .actions import CandidateAction
 from .cards import parse_cards
-from .equity import EquityResult, monte_carlo_equity
+from .equity import EquityResult, estimate_equity, uses_exact_river
 from .logging import JsonlAuditWriter, make_audit_record
 from .observation import ActionEvent, BoardEvent, Observation
 from .opponents import OpponentActionModel, make_range_profile
@@ -63,8 +63,8 @@ class ResearchPokerAgent:
             for value in (self.equity_simulations, self.rollout_simulations)
         ):
             raise TypeError("simulation counts must be integers")
-        if self.equity_simulations <= 0 or self.rollout_simulations <= 1:
-            raise ValueError("simulation counts must be positive (rollouts greater than one)")
+        if self.equity_simulations < 0 or self.rollout_simulations < 2:
+            raise ValueError("equity budget must be non-negative and rollouts at least two")
         validate_master_seed(self.policy_hand_seed, "policy_hand_seed")
         self._opponent_model = OpponentActionModel(self.opponent_style)
         self.opponent_style = self._opponent_model.name
@@ -219,14 +219,13 @@ class ResearchPokerAgent:
             decision_index = int(observation.decision_id.rsplit(":d", 1)[1])
         except (IndexError, ValueError) as exc:  # Observation normally guarantees this.
             raise ValueError("observation has an invalid decision_id") from exc
-        equity_seed = derive_analysis_seed(
-            self.policy_hand_seed,
-            purpose="equity",
-            decision_index=decision_index,
-            candidate_id="none",
-            sample_index=0,
-        )
-        equity = monte_carlo_equity(
+        equity_seed = None
+        if not uses_exact_river(len(observation.board), len(active_opponents)):
+            equity_seed = derive_analysis_seed(
+                self.policy_hand_seed, purpose="equity", decision_index=decision_index,
+                candidate_id="none", sample_index=0,
+            )
+        equity = estimate_equity(
             observation.hole_cards,
             observation.board,
             opponents=1,
@@ -258,7 +257,7 @@ class ResearchPokerAgent:
             calculation_ms=decision.calculation_ms,
             metadata={
                 "equity": equity.as_dict(),
-                "equity_seed": equity_seed,
+                "equity_seed": equity.seed,
                 "policy_hand_seed": self.policy_hand_seed,
                 "opponent_style": self.opponent_style,
                 "opponent_model_parameters": self._opponent_model.parameters.as_dict(),

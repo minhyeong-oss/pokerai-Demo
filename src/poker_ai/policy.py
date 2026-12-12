@@ -38,7 +38,8 @@ class Decision:
     equity_ci_low: float
     equity_ci_high: float
     equity_ci_method: str
-    confidence_level: float
+    confidence_level: float | None
+    equity_enumeration_count: int
     win_probability: float
     tie_probability: float
     loss_probability: float
@@ -49,7 +50,7 @@ class Decision:
     opponent_model_parameters: dict
     range_version: str
     range_snapshot_id: str
-    equity_seed: int
+    equity_seed: int | None
     policy_hand_seed: int
     decision_index: int
     calculation_ms: float
@@ -102,6 +103,7 @@ def choose_action(
         action=chosen.action, evaluations=evaluations, equity=equity_result.equity,
         equity_ci_low=equity_result.ci95_low, equity_ci_high=equity_result.ci95_high,
         equity_ci_method=equity_result.ci_method, confidence_level=equity_result.confidence_level,
+        equity_enumeration_count=equity_result.enumeration_count,
         win_probability=equity_result.win_probability,
         tie_probability=equity_result.tie_probability,
         loss_probability=equity_result.loss_probability,

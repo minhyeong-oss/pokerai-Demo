@@ -11,7 +11,7 @@ from typing import Any, Sequence
 from . import __version__
 from .actions import LegalActions
 from .agent import ResearchPokerAgent
-from .equity import monte_carlo_equity
+from .equity import estimate_equity
 from .logging import to_jsonable
 from .observation import Observation
 from .simulation import evaluate_practice_match, play_practice_hand
@@ -51,12 +51,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    equity = subparsers.add_parser("equity", help="estimate showdown equity")
+    equity = subparsers.add_parser("equity", help="calculate showdown equity (exact on heads-up rivers)")
     equity.add_argument("--hero", nargs=2, required=True, metavar=("CARD1", "CARD2"))
     equity.add_argument("--board", nargs="*", default=[], metavar="CARD")
     equity.add_argument("--opponents", type=int, default=1, choices=range(1, 10))
     equity.add_argument("--simulations", type=int, default=10_000)
     equity.add_argument("--seed", type=int)
+
+    verify = subparsers.add_parser("verify-equity", help="enumerate all runouts of two fixed hands")
+    verify.add_argument("--hero", nargs=2, required=True)
+    verify.add_argument("--villain", nargs=2, required=True)
+    verify.add_argument("--board", nargs="*", default=[])
 
     advise = subparsers.add_parser("advise", help="compare legal actions for one observation")
     advise.add_argument("--hero", nargs=2, required=True, metavar=("CARD1", "CARD2"))
@@ -115,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run_equity(args: argparse.Namespace) -> int:
-    result = monte_carlo_equity(
+    result = estimate_equity(
         args.hero,
         args.board,
         opponents=args.opponents,
@@ -123,6 +128,13 @@ def _run_equity(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     _print_json(result.as_dict())
+    return 0
+
+
+def _run_verify_equity(args: argparse.Namespace) -> int:
+    from .equity_validation import enumerate_fixed_hands
+
+    _print_json(enumerate_fixed_hands(args.hero, args.villain, args.board))
     return 0
 
 
@@ -229,6 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     handlers = {
         "equity": _run_equity,
+        "verify-equity": _run_verify_equity,
         "advise": _run_advise,
         "play": _run_play,
         "evaluate": _run_evaluate,

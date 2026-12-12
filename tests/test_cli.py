@@ -55,3 +55,25 @@ def test_advise_includes_chips_from_previous_streets(capsys):
     assert record["observation"]["hand_contributions"] == [1000, 2000]
     call = next(e for e in record["decision"]["evaluations"] if e["action"]["kind"] == "call")
     assert call["expected_value"] == 1000
+    assert call["ci_method"] == "student_t_mc" and call["samples"] == 4
+    assert record["decision"]["equity_ci_method"] == "exact"
+    assert record["decision"]["confidence_level"] is None
+    assert record["decision"]["equity_enumeration_count"] == 990
+    assert record["decision"]["equity_seed"] is record["metadata"]["equity_seed"] is None
+    assert record["metadata"]["equity"]["simulations"] == 0
+
+
+def test_equity_cli_reports_all_river_combos_without_seed(capsys):
+    assert main(["equity", "--hero", "2c", "3d", "--board", "As", "Ks", "Qs", "Js", "Ts",
+                 "--simulations", "0", "--seed", "42"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["ties"] == result["enumeration_count"] == 990
+    assert result["ci_method"] == "exact" and result["seed"] is None
+
+
+def test_validation_cli_enumerates_both_fixed_hands(capsys):
+    assert main(["verify-equity", "--hero", "As", "Ah", "--villain", "Kc", "Kd",
+                 "--board", "2c", "4d", "6h", "8s"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["wins"] == 42 and result["losses"] == 2
+    assert result["enumeration_count"] == 44 and result["exact"]
